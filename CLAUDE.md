@@ -5,8 +5,10 @@ live et la latence priment sur tout**, comme dans namfoop. Doc utilisateur : `RE
 
 ## Ce dépôt et namfoop
 
-- namfoop est un programme **qu'on installe**, pas une dépendance qu'on modifie : ce dépôt ne
-  change rien au dépôt namfoop, n'y ouvre ni issue ni PR, et n'y fait pas référence.
+- namfoop est un programme **qu'on installe**, pas une dépendance qu'on modifie : ce dépôt ne change
+  rien au code de namfoop et n'y ouvre pas de PR. Un défaut de namfoop trouvé ici devient une
+  **issue du dépôt namfoop**, à son style (`docs/style-issues.md`) ; ici, on le contourne au besoin,
+  en disant qu'il est provisoire.
 - On compile toujours **un tag** de namfoop, jamais `main` ; la version suivie est dans
   `VERSIONS.md`.
 - Ce que namfoop sait faire ou vérifier lui-même (priorité temps réel, memlock, gouverneur, chemin
@@ -20,7 +22,8 @@ guides/commun/        ce qui vaut pour tout Linux : compiler, bibliothèque, tem
 guides/pi5-dietpi/    la machine de scène : image, noyau RT, réglages, écriture, démarrage, HAT
 guides/endeavouros/   le poste de création : mode scène, PREEMPT_RT en option
 scripts/              un script par geste ; scripts/lib/commun.sh pour ce qu'ils partagent
-config/               units systemd, foot.ini, limits.d, udev, fragments de démarrage
+config/pedale/        la pédale : session et menu, écran, units systemd, foot.ini
+tests/                essais sans matériel, rejoués par la CI
 ```
 
 ## Règles des scripts (non négociables)

@@ -7,9 +7,9 @@
 #   namfoop-pi status                                 chaque réglage : posé ou non, actif ou non
 #   namfoop-pi on [RÉGLAGE…] [--scene] [--yes] [--dry-run]
 #   namfoop-pi off [RÉGLAGE…] [--yes] [--dry-run]     sans réglage nommé : tout ce que ce script a posé
-#   namfoop-pi install [--scene] [--yes] [--dry-run]  tout le Pi : namfoop, droits, bibliothèque, réglages
+#   namfoop-pi install [--scene] [--yes] [--dry-run]  tout le Pi, jusqu'à namfoop à l'allumage
 #
-# Réglages : noyau, coeur, gouverneur, irq, swap, chauffe ; avec --scene, aussi radio (Wi-Fi et
+# Réglages : noyau, coeur, gouverneur, irq, swap, chauffe, ecran ; avec --scene, aussi radio (Wi-Fi et
 # Bluetooth coupés : SSH par câble seulement), leds, clavier.
 # Rien ne redémarre seul : les réglages du démarrage prennent effet au prochain « sudo reboot ».
 set -euo pipefail
@@ -21,7 +21,7 @@ usage() {
   sed -n '6,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
-DEFAULT_SET=(noyau coeur gouverneur irq swap chauffe)
+DEFAULT_SET=(noyau coeur gouverneur irq swap chauffe ecran)
 SCENE_SET=(radio leds clavier)
 ALL_SET=("${DEFAULT_SET[@]}" "${SCENE_SET[@]}")
 
@@ -37,7 +37,7 @@ while (($#)); do
     --scene) SCENE=1 ;;
     -y | --yes) YES=1 ;;
     -h | --help) usage; exit 0 ;;
-    noyau | coeur | gouverneur | irq | swap | chauffe | radio | leds | clavier) WANTED+=("$1") ;;
+    noyau | coeur | gouverneur | irq | swap | chauffe | ecran | radio | leds | clavier) WANTED+=("$1") ;;
     *) usage >&2; die "argument inconnu : $1" ;;
   esac
   shift
@@ -380,6 +380,20 @@ chauffe_status() {
 chauffe_on() { block_add temp_limit=85; }
 chauffe_off() { block_remove temp_limit=85; }
 
+# ecran : le pilote d'affichage du Pi, dont cage a besoin et que DietPi n'active pas. Sans le son des
+# prises HDMI (noaudio) : la seule carte son est celle de la basse.
+ecran_desc="pilote d'affichage (vc4-kms-v3d)"
+ecran_line=dtoverlay=vc4-kms-v3d,noaudio
+ecran_status() {
+  local posed=1 active=0
+  { grep -qE '^[[:space:]]*dtoverlay=vc4-kms-v3d(-pi5)?(,|$)' "$CONFIG_TXT" 2>/dev/null; } && posed=0
+  compgen -G "$SYS/class/drm/card*-*" >/dev/null && active=1
+  report "$ecran_desc" "$posed" "$active" ""
+  return "$posed"
+}
+ecran_on() { block_add "$ecran_line"; }
+ecran_off() { block_remove "$ecran_line"; }
+
 # radio : Wi-Fi et Bluetooth coupés, moins d'interruptions ; SSH par câble seulement.
 radio_desc="Wi-Fi et Bluetooth coupés"
 radio_lines=(dtoverlay=disable-wifi dtoverlay=disable-bt)
@@ -522,15 +536,17 @@ cmd_install() {
   local common=()
   ((YES)) && common+=(--yes)
   ((DRY_RUN)) && common+=(--dry-run)
-  info "1/4 namfoop"
+  info "1/5 namfoop"
   "$HERE/namfoop-build" install "${common[@]+"${common[@]}"}"
-  info "2/4 droits temps réel"
+  info "2/5 droits temps réel"
   "$HERE/namfoop-rights" on "${common[@]+"${common[@]}"}"
-  info "3/4 bibliothèque de sons"
+  info "3/5 bibliothèque de sons"
   "$HERE/namfoop-library" init "${common[@]+"${common[@]}"}"
-  info "4/4 réglages du Pi"
+  info "4/5 réglages du Pi"
   cmd_on
-  info "après le redémarrage : scripts/namfoop-doctor --measure --load"
+  info "5/5 namfoop à l'allumage"
+  "$HERE/namfoop-boot" on "${common[@]+"${common[@]}"}"
+  info "après le redémarrage, namfoop s'ouvre seul. Pour mesurer par SSH : scripts/namfoop-doctor --measure --load"
 }
 
 case $CMD in

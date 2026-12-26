@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 les contributeurs de namfoop-install
+#
+# L'écran de la pédale. Sans lien fort avec namfoop-scene : s'il tombe, le son continue.
+[Unit]
+Description=namfoop : l'écran
+Wants=seatd.service
+After=seatd.service getty@tty1.service
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=0
+
+[Service]
+User=@USER@
+# video : le groupe de seatd, qui ouvre pour nous l'écran et le clavier.
+SupplementaryGroups=video
+Environment=HOME=@HOME@ PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8
+Environment=LIBSEAT_BACKEND=seatd XDG_RUNTIME_DIR=/run/namfoop-display XDG_SESSION_TYPE=wayland
+EnvironmentFile=-/etc/default/namfoop-pedale
+RuntimeDirectory=namfoop-display
+RuntimeDirectoryMode=0700
+ExecStart=/usr/local/lib/namfoop-install/namfoop-display
+Restart=always
+RestartSec=2
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

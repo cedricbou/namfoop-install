@@ -33,7 +33,8 @@ sudo reboot
 1. namfoop compilé pour le processeur du Pi (guide « Compiler et installer ») ;
 2. les droits temps réel de l'utilisateur ;
 3. la bibliothèque de sons sur la partie de données, `/mnt/dietpi_userdata/namfoop/library` ;
-4. les réglages du Pi, ci-dessous.
+4. les réglages du Pi, ci-dessous ;
+5. namfoop dès l'allumage, à la place de la console de connexion ([le guide](allumage.md)).
 
 Le script ne redémarre jamais seul. Après le redémarrage, vérifier :
 
@@ -55,6 +56,7 @@ Relancer `install` ou `on` ne refait rien de ce qui est déjà posé.
 | `irq` | installe `rtirq-init`, `RTIRQ_NAME_LIST="xhci usb snd"` dans `/etc/default/rtirq` | les interruptions USB, par où passent le son et le MIDI, passent avant le thread audio (FIFO 80) |
 | `swap` | coupe le fichier d'échange (outil de DietPi) | rien n'écrit sur la carte SD à l'improviste ; namfoop verrouille déjà sa mémoire |
 | `chauffe` | `temp_limit=85` dans `config.txt` | le Pi ne ralentit qu'à 85 °C, la limite du constructeur, et non plus tôt (DietPi peut la régler à 75 °C) ; avec un ventilateur actif seulement |
+| `ecran` | `dtoverlay=vc4-kms-v3d,noaudio` dans `config.txt` | le plein écran sans bureau a besoin de ce pilote, que DietPi n'active pas ; `noaudio` : les prises HDMI ne deviennent pas des cartes son |
 
 Avec `--scene`, pour la machine de scène (`scripts/namfoop-pi on --scene`) :
 
@@ -72,7 +74,7 @@ les réglages d'avant.
 
 ```sh
 scripts/namfoop-pi status            # chaque réglage : posé, actif, ou au prochain démarrage
-scripts/namfoop-pi on                # les six réglages de base
+scripts/namfoop-pi on                # les sept réglages de base
 scripts/namfoop-pi on coeur chauffe  # seulement ceux-là
 scripts/namfoop-pi off               # retire tout ce que le script a posé
 scripts/namfoop-pi off radio         # seulement le Wi-Fi et le Bluetooth

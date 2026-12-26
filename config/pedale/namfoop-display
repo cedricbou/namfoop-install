@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 les contributeurs de namfoop-install
+#
+# L'écran de la pédale : cage (plein écran sans bureau) et foot, qui ne fait que montrer la session
+# dtach où joue namfoop. S'il plante, le son continue ; systemd le relance.
+#
+#   namfoop-display            lancé par namfoop-display.service
+#   namfoop-display attach     dans foot, ou par SSH : rejoint la session
+set -euo pipefail
+SOCK=${NAMFOOP_SOCK:-/run/namfoop/scene.sock}
+CONF=${NAMFOOP_FOOT_INI:-/usr/local/lib/namfoop-install/foot.ini}
+
+# dtach prévient namfoop qu'un écran arrive, mais namfoop ne redessine tout que si la taille change :
+# on la change d'une ligne, puis on la remet.
+nudge() {
+  local rows
+  sleep 0.3
+  rows=$(stty size </dev/tty | cut -d' ' -f1)
+  ((rows > 1)) || return 0
+  stty rows "$((rows - 1))" </dev/tty
+  sleep 0.2
+  stty rows "$rows" </dev/tty
+}
+
+attach() {
+  # Pas de touche pour se détacher à l'écran de la pédale (-E) ; Ctrl+\ détache par SSH.
+  local opts=(-r winch)
+  [[ -n ${SSH_CONNECTION:-} ]] || opts+=(-E -z)
+  if [[ ! -S $SOCK ]]; then
+    printf '\e[2J\e[H\n  namfoop démarre…\n'
+    while [[ ! -S $SOCK ]]; do sleep 0.2; done
+  fi
+  nudge 2>/dev/null &
+  dtach -a "$SOCK" "${opts[@]}"
+}
+
+if [[ ${1:-} == attach ]]; then
+  attach || true
+  [[ -n ${SSH_CONNECTION:-} ]] && exit 0
+  # La session a redémarré : la rejoindre sans refermer l'écran.
+  while sleep 0.3; do attach || true; done
+fi
+
+# Largeur du premier écran branché, en pixels (son mode préféré est en tête de liste) ; 1280 sinon.
+screen_width() {
+  local d mode=""
+  for d in "${NAMFOOP_DRM:-/sys/class/drm}"/card*-*; do
+    [[ $(cat "$d/status" 2>/dev/null) == connected ]] || continue
+    read -r mode <"$d/modes" || true
+    break
+  done
+  mode=${mode%%x*}
+  [[ $mode =~ ^[0-9]+$ ]] && echo "$mode" || echo 1280
+}
+
+# namfoop demande 128 colonnes, et un caractère occupe 0,6 fois la taille de la police : la largeur
+# divisée par 80 donne les plus grandes lettres qui tiennent, quel que soit l'écran.
+font_size=$(($(screen_width) / 80))
+((font_size >= 10)) || font_size=10
+
+# La disposition du clavier est celle du système (dietpi-config, ou l'image).
+XKBLAYOUT="" XKBVARIANT="" XKBOPTIONS=""
+# shellcheck disable=SC1091
+[[ ! -r /etc/default/keyboard ]] || . /etc/default/keyboard
+export XKB_DEFAULT_LAYOUT=${XKBLAYOUT:-us} XKB_DEFAULT_VARIANT=$XKBVARIANT XKB_DEFAULT_OPTIONS=$XKBOPTIONS
+
+export WLR_RENDERER=${WLR_RENDERER:-pixman}  # dessin par le processeur : un terminal n'a pas besoin du GPU
+export WLR_LIBINPUT_NO_DEVICES=1             # démarrer aussi sans clavier
+# -s : Ctrl+Alt+F2 garde une console de secours.
+exec cage -s -- foot --config="$CONF" --override="main.font=JetBrains Mono:pixelsize=$font_size" "${BASH_SOURCE[0]}" attach

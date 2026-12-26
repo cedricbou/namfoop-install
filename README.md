@@ -17,9 +17,9 @@ toi.
 | Vérifier que la machine est prête | [essayé](guides/commun/verifier.md) | [essayé](guides/commun/verifier.md) | plus tard | — |
 | Réglages temps réel du système | [écrit](guides/pi5-dietpi/regler.md), essai à faire | à écrire, réversibles | plus tard | — |
 | Noyau PREEMPT_RT | **obligatoire** : [écrit](guides/pi5-dietpi/noyau-rt.md), en place sur le Pi d'essai | en option | plus tard | — |
-| Plein écran sans bureau (cage + foot) | au démarrage | à la demande (mode scène) | plus tard | — |
+| Plein écran sans bureau (cage + foot) | [écrit](guides/pi5-dietpi/allumage.md), essai à faire | à la demande (mode scène) | plus tard | — |
 | Système protégé en écriture | à écrire | — | — | — |
-| Démarrage automatique, reprise après coupure | à écrire | — | — | — |
+| Jouer dès l'allumage, menu, reprise après incident | [écrit](guides/pi5-dietpi/allumage.md), essai à faire | — | — | — |
 | Carte son HAT | plus tard | — | — | — |
 
 Les guides : [`guides/`](guides/). Chaque guide indique la version de namfoop qu'il suit :
@@ -53,7 +53,7 @@ rappelle en tête (`SPDX-License-Identifier: GPL-3.0-or-later`).
 
 Ce que les scripts installent ou téléchargent n'est pas redistribué par ce dépôt et garde sa propre
 licence : namfoop (GPL-3.0-or-later), DietPi (GPL-2.0), le noyau Linux (GPL-2.0), cage (MIT), foot
-(MIT), dtach (GPL-2.0-or-later), la police JetBrains Mono (SIL OFL 1.1). Les modèles et IR ne sont
+(MIT), seatd (MIT), dtach (GPL-2.0-or-later), la police JetBrains Mono (SIL OFL 1.1). Les modèles et IR ne sont
 jamais distribués : chaque pack garde la licence de son auteur.
 
 Un fichier repris d'un autre projet garde sa licence d'origine, indiquée en tête du fichier, et est

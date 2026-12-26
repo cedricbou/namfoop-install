@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 les contributeurs de namfoop-install
+#
+# Fait du Pi une pédale : namfoop joue et s'affiche dès l'allumage, reprend après un incident, et un
+# menu remplace la ligne de commande. Se défait.
+#
+#   namfoop-boot status                     ce qui est posé, et ce qui tourne
+#   namfoop-boot on [--yes] [--dry-run]     au prochain démarrage, le Pi ouvre namfoop
+#   namfoop-boot off [--yes] [--dry-run]    au prochain démarrage, la console de connexion revient
+#
+# À lancer avec le compte qui jouera (dietpi), sans sudo. Rien ne redémarre seul.
+set -euo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib/commun.sh
+. "$HERE/lib/commun.sh"
+
+usage() {
+  sed -n '8,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+CMD=status
+parse_common_args "$@"
+set -- "${ARGS[@]+"${ARGS[@]}"}"
+while (($#)); do
+  case $1 in
+    status | on | off) CMD=$1 ;;
+    -y | --yes) YES=1 ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage >&2; die "argument inconnu : $1" ;;
+  esac
+  shift
+done
+
+# NAMFOOP_PI_ROOT et NAMFOOP_TARGET servent aux essais : un faux système de fichiers, une fausse cible.
+ROOT=${NAMFOOP_PI_ROOT:-}
+TARGET=${NAMFOOP_TARGET:-$(detect_target)}
+SRC="$HERE/../config/pedale"
+LIB_DIR=/usr/local/lib/namfoop-install
+UNIT_DIR=/etc/systemd/system
+DEFAULTS=/etc/default/namfoop-pedale
+PACKAGES=(cage foot dtach seatd fonts-jetbrains-mono)
+UNITS=(namfoop-scene.service namfoop-display.service)
+PLAYER=${NAMFOOP_PLAYER:-$(id -un)}
+PLAYER_HOME=$(getent passwd "$PLAYER" | cut -d: -f6)
+
+as_root() {
+  if ((EUID == 0)); then run "$@"; else run sudo "$@"; fi
+}
+
+pkg_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
+
+missing_packages() {
+  local p
+  for p in "${PACKAGES[@]}"; do pkg_installed "$p" || echo "$p"; done
+}
+
+# Chaque fichier posé : source, destination, droits.
+files() {
+  printf '%s\n' \
+    "namfoop-session $LIB_DIR/namfoop-session 755" \
+    "namfoop-display $LIB_DIR/namfoop-display 755" \
+    "foot.ini $LIB_DIR/foot.ini 644" \
+    "namfoop-scene.service $UNIT_DIR/namfoop-scene.service 644" \
+    "namfoop-display.service $UNIT_DIR/namfoop-display.service 644"
+}
+
+# Le contenu à poser : les units nomment le compte qui joue.
+render() { sed "s|@USER@|$PLAYER|g; s|@HOME@|$PLAYER_HOME|g" "$SRC/$1"; }
+
+file_ok() { [[ -r $ROOT$2 ]] && render "$1" | cmp -s - "$ROOT$2"; }
+
+stale_files() {
+  local src dst mode
+  while read -r src dst mode; do
+    file_ok "$src" "$dst" || echo "$src $dst $mode"
+  done < <(files)
+}
+
+unit_on() { [[ -L $ROOT$UNIT_DIR/multi-user.target.wants/$1 ]]; }
+
+complete() {
+  local u
+  [[ -z $(missing_packages) && -z $(stale_files) ]] || return 1
+  for u in "${UNITS[@]}"; do unit_on "$u" || return 1; done
+}
+
+require_pi() {
+  [[ $TARGET == pi5-dietpi ]] || die "ce script prépare un Raspberry Pi 5 sous DietPi (machine reconnue : $TARGET)"
+  [[ -n $PLAYER_HOME ]] || die "compte inconnu : $PLAYER"
+  [[ $PLAYER != root ]] || die "lancer avec le compte qui jouera (dietpi), sans sudo : le script demande sudo quand il le faut"
+}
+
+# ---------------------------------------------------------------- commandes
+
+cmd_status() {
+  require_pi
+  echo "namfoop-boot — $TARGET, compte $PLAYER"
+  local missing stale u state
+  missing=$(missing_packages | xargs)
+  if [[ -z $missing ]]; then ok "paquets : ${PACKAGES[*]}"; else info "· paquets absents : $missing"; fi
+  stale=$(stale_files | cut -d' ' -f2 | xargs)
+  if [[ -z $stale ]]; then ok "fichiers à jour dans $LIB_DIR et $UNIT_DIR"; else info "· fichiers absents ou différents : $stale"; fi
+  for u in "${UNITS[@]}"; do
+    state=$(as_root systemctl is-active "$u" 2>/dev/null || true)
+    if unit_on "$u"; then ok "$u : au démarrage — maintenant : ${state:-inconnu}"; else info "· $u : pas au démarrage"; fi
+  done
+  if complete; then ok "le Pi ouvre namfoop à l'allumage"; else info "à faire : scripts/namfoop-boot on"; fi
+}
+
+cmd_on() {
+  require_pi
+  if complete; then
+    ok "le Pi ouvre déjà namfoop à l'allumage — rien à faire"
+    return
+  fi
+  local missing src dst mode
+  mapfile -t missing < <(missing_packages)
+  info "au prochain démarrage, le Pi ouvrira namfoop (compte $PLAYER) à la place de la console de connexion"
+  info "une console de secours reste sur Ctrl+Alt+F2"
+  confirm "Continuer ?" || die "rien changé"
+  if ((${#missing[@]})); then
+    ensure_clock "$HERE/.."
+    as_root apt-get update -q
+    as_root apt-get install -y -q --no-install-recommends "${missing[@]}"
+  fi
+  as_root mkdir -p "$ROOT$LIB_DIR" "$ROOT$UNIT_DIR"
+  while read -r src dst mode; do
+    if ((DRY_RUN)); then
+      info "[dry-run] écrire $dst"
+      continue
+    fi
+    # Un nom temporaire puis un renommage : une session en cours garde l'ancien script entier.
+    render "$src" | as_root tee "$ROOT$dst.new" >/dev/null
+    as_root chmod "$mode" "$ROOT$dst.new"
+    as_root mv "$ROOT$dst.new" "$ROOT$dst"
+  done < <(stale_files)
+  as_root systemctl daemon-reload
+  as_root systemctl enable seatd.service "${UNITS[@]}"
+  # getty@tty2 : la console de secours, que logind (absent de DietPi) n'ouvrirait pas à la demande.
+  as_root systemctl disable getty@tty1.service
+  as_root systemctl enable getty@tty2.service
+  ((DRY_RUN)) && return
+  ok "le Pi ouvrira namfoop au prochain allumage"
+  warn "redémarrer pour voir le résultat : sudo reboot (le script ne redémarre jamais seul)"
+}
+
+cmd_off() {
+  require_pi
+  local u src dst _ any=0
+  for u in "${UNITS[@]}"; do if [[ -e $ROOT$UNIT_DIR/$u ]]; then any=1; fi; done
+  if ((!any)); then
+    ok "le Pi n'ouvre pas namfoop à l'allumage — rien à faire"
+    return
+  fi
+  confirm "Rendre la console de connexion au prochain démarrage ? namfoop s'arrête maintenant." || die "rien changé"
+  as_root systemctl disable --now "${UNITS[@]}"
+  while read -r src dst _; do
+    if [[ -n $src && -e $ROOT$dst ]]; then as_root rm -f "$ROOT$dst"; fi
+  done < <(files)
+  as_root systemctl daemon-reload
+  as_root systemctl disable getty@tty2.service
+  as_root systemctl enable getty@tty1.service
+  if ((!DRY_RUN)); then
+    ok "la console de connexion revient au prochain démarrage"
+    info "restent en place : les paquets (${PACKAGES[*]}), $DEFAULTS s'il existe, tes sons et tes réglages"
+  fi
+}
+
+case $CMD in
+  status) cmd_status ;;
+  on) cmd_on ;;
+  off) cmd_off ;;
+esac

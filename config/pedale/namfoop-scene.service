@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 les contributeurs de namfoop-install
+#
+# namfoop dès l'allumage, dans une session dtach : aucun écran n'est nécessaire pour jouer.
+[Unit]
+Description=namfoop : la session de jeu
+After=local-fs.target sound.target
+# Un concert ne s'arrête pas parce que le service a trop redémarré.
+StartLimitIntervalSec=0
+
+[Service]
+User=@USER@
+SupplementaryGroups=audio video
+WorkingDirectory=@HOME@
+Environment=HOME=@HOME@ PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8
+Environment=TERM=xterm-256color COLORTERM=truecolor
+# Les lignes techniques de namfoop (calibrate, erreurs) : seulement les avertissements.
+Environment=RUST_LOG=warn
+EnvironmentFile=-/etc/default/namfoop-pedale
+RuntimeDirectory=namfoop
+ExecStart=/usr/bin/dtach -N /run/namfoop/scene.sock -r winch /usr/local/lib/namfoop-install/namfoop-session
+Restart=always
+RestartSec=1
+LimitRTPRIO=95
+LimitMEMLOCK=infinity
+# Au manque de mémoire, tout le reste part avant le son.
+OOMScoreAdjust=-900
+# namfoop peut être bloqué sur une carte disparue : ne pas l'attendre à l'extinction.
+TimeoutStopSec=3
+# dtach rend 1 quand on l'arrête : ce n'est pas un échec.
+SuccessExitStatus=1
+
+[Install]
+WantedBy=multi-user.target

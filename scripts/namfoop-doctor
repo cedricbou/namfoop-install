@@ -64,9 +64,9 @@ is_arch() { [[ $TARGET == endeavouros || $TARGET == arch ]]; }
 
 rt_rights_fix() {
   if "$HERE/namfoop-rights" status --quiet 2>/dev/null; then
-    echo "droits réglés, mais pas reçus par cette session : $(rights_reception_hint)"
+    echo "droits réglés, mais pas reçus par cette session : $(rights_reception_hint "$(id -un)")"
   else
-    echo "scripts/namfoop-rights on, et ensuite : $(rights_reception_hint) ; le service de scène, lui, pose ses limites dans son unit"
+    echo "scripts/namfoop-rights on, et ensuite : $(rights_reception_hint "$(id -un)") ; le service de scène, lui, pose ses limites dans son unit"
   fi
 }
 

@@ -1,0 +1,329 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 les contributeurs de namfoop-install
+#
+# La session de la pédale : jouer dès l'allumage, reprendre après un incident, et un menu quand on
+# quitte namfoop. Lancée par namfoop-scene.service dans une session dtach ; l'écran s'y attache.
+#
+#   namfoop quitté (q)            → le menu, qui rend la main au jeu tout seul
+#   namfoop planté                → il repart en une seconde
+#   carte son débranchée          → il repart dès qu'elle revient
+#   carte jamais réglée           → l'assistant de namfoop (setup), puis la calibration, puis le jeu
+#
+# Provisoire : le menu disparaîtra quand ces écrans seront dans l'interface de namfoop.
+set -uo pipefail
+
+# Réglables par /etc/default/namfoop-pedale. SND et PROC_ASOUND servent aux essais sans carte.
+NAMFOOP=${NAMFOOP:-namfoop}
+NAMFOOP_ARGS=${NAMFOOP_ARGS:-}
+NAMFOOP_CPU=${NAMFOOP_CPU:-3}
+MENU_SECONDS=${MENU_SECONDS:-30}
+CARD_GRACE=${CARD_GRACE:-10}
+SND=${NAMFOOP_SND:-/dev/snd}
+PROC_ASOUND=${NAMFOOP_PROC_ASOUND:-/proc/asound}
+CPU_SYS=${NAMFOOP_CPU_SYS:-/sys/devices/system/cpu}
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/namfoop"
+CONFIG="$CONFIG_DIR/config.toml"
+SEED_PACK=namfoop-depart
+
+BOLD=$'\e[1m' DIM=$'\e[2m' REV=$'\e[7m' AMBER=$'\e[38;5;214m' OFF=$'\e[0m'
+NOTICE=""
+
+log() { logger -t namfoop-session -- "$*" 2>/dev/null || true; }
+
+# ---------------------------------------------------------------- terminal
+
+# Tant qu'aucun écran ne s'est attaché, le terminal n'a pas de taille : lui en donner une, pour que
+# namfoop joue même sans écran branché.
+ensure_size() {
+  local rows cols
+  read -r rows cols < <(stty size 2>/dev/null) || true
+  ((${rows:-0} > 0 && ${cols:-0} > 0)) || stty rows 40 cols 128 2>/dev/null || true
+}
+
+# Rend un terminal propre, même après un namfoop tué net : écran normal, curseur, saisie.
+reset_screen() {
+  stty sane 2>/dev/null || true
+  ensure_size
+  printf '\e[?1049l\e[?1000l\e[?1006l\e[?2004l\e[?25h\e[0m\e[2J\e[H'
+}
+
+title() { printf '\n  %snamfoop%s  %s%s%s\n\n' "$BOLD" "$OFF" "$DIM" "$1" "$OFF"; }
+
+# Oublie les touches frappées d'avance.
+drain() { while read -rsn1 -t 0.01; do :; done; }
+
+# Lit une touche dans KEY : up, down, enter, esc, un caractère, ou vide si rien en $1 secondes.
+KEY=""
+read_key() {
+  local c rest=""
+  KEY=""
+  IFS= read -rsn1 -t "$1" c || return 0
+  case $c in
+    "") KEY=enter ;;
+    $'\e')
+      IFS= read -rsn2 -t 0.05 rest || true
+      case $rest in
+        '[A' | OA) KEY=up ;;
+        '[B' | OB) KEY=down ;;
+        "") KEY=esc ;;
+        *) KEY=other; drain ;;
+      esac ;;
+    *) KEY=$c ;;
+  esac
+}
+
+# ---------------------------------------------------------------- carte son et config
+
+# Une carte avec une entrée : les sorties HDMI du Pi sont aussi des cartes, sans entrée.
+card_present() { compgen -G "$PROC_ASOUND/card*/pcm*c" >/dev/null; }
+
+# Réglée : setup a écrit le profil d'une carte, ou la config nomme un device.
+card_configured() {
+  compgen -G "$CONFIG_DIR/profiles/*.toml" >/dev/null && return 0
+  grep -qsE '^[[:space:]]*device[[:space:]]*=' "$CONFIG"
+}
+
+library_dir() {
+  local lib=${NAMFOOP_LIBRARY:-}
+  if [[ -z $lib && -r $CONFIG ]]; then
+    lib=$(awk '/^[[:space:]]*\[/ {exit}
+      /^[[:space:]]*library[[:space:]]*=/ {sub(/^[^=]*=[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); gsub(/^"|"$/, ""); print; exit}' "$CONFIG")
+  fi
+  [[ $lib == /* || -z $lib ]] || lib="$CONFIG_DIR/$lib"
+  echo "${lib:-${XDG_DATA_HOME:-$HOME/.local/share}/namfoop/library}"
+}
+
+# namfoop refuse de s'ouvrir sur une bibliothèque vide. En attendant les premiers sons, on y pose
+# une IR neutre, fabriquée ici : une impulsion, qui laisse la basse telle quelle. Elle s'en va dès
+# que de vrais sons sont là, sauf si un preset s'en sert.
+seed_library() {
+  local lib seed
+  lib=$(library_dir)
+  seed="$lib/ir/$SEED_PACK"
+  if find "$lib/nam" "$lib/ir" -path "$seed" -prune -o -type f \( -iname '*.nam' -o -iname '*.wav' \) -print -quit 2>/dev/null | grep -q .; then
+    if [[ -d $seed ]] && ! grep -rqsF "$SEED_PACK" "$lib/presets" "$lib/sets" "$lib/cabs"; then
+      rm -f "$seed/Neutre.wav" && rmdir "$seed" 2>/dev/null
+      log "de vrais sons sont là : IR neutre retirée"
+    fi
+    return 0
+  fi
+  [[ -s $seed/Neutre.wav ]] && return 0
+  mkdir -p "$seed" || return 0
+  # WAV mono 16 bits 48 kHz de 256 échantillons, le premier au maximum, les autres à zéro.
+  {
+    printf 'RIFF\044\002\000\000WAVEfmt \020\000\000\000\001\000\001\000'
+    printf '\200\273\000\000\000\167\001\000\002\000\020\000data\000\002\000\000'
+    printf '\377\177'
+    head -c 510 /dev/zero
+  } >"$seed/Neutre.wav.tmp" && mv "$seed/Neutre.wav.tmp" "$seed/Neutre.wav"
+  log "bibliothèque vide : IR neutre posée"
+}
+
+# --cpu seulement si ce cœur existe : sur une autre machine, namfoop refuserait de l'épingler.
+cpu_args() { [[ -d $CPU_SYS/cpu$NAMFOOP_CPU ]] && printf -- '--cpu\n%s\n' "$NAMFOOP_CPU"; }
+
+# ---------------------------------------------------------------- lancer namfoop
+
+# Un flux ouvert par ce processus a-t-il perdu sa carte ? Débranchée, son fichier dans /dev/snd est
+# supprimé ; il l'est encore pour ce processus si la carte est revenue sous le même nom.
+lost_card() { find "/proc/$1/fd" -maxdepth 1 -lname "$SND/pcm* (deleted)" 2>/dev/null | grep -q .; }
+
+# namfoop ne s'arrête pas quand sa carte disparaît : il reste ouvert, muet, et ne peut plus la
+# reprendre. On le relance dès qu'une carte est là, ou au bout de CARD_GRACE secondes, le temps de
+# laisser enregistrer un réglage en cours.
+watch_card() {
+  local pid=$1 since=""
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 0.5
+    [[ -n $since ]] || { lost_card "$pid" || continue; since=$SECONDS; log "carte son débranchée"; }
+    if card_present || ((SECONDS - since >= CARD_GRACE)); then
+      # Le fil audio est bloqué sur la carte disparue : namfoop ne répondrait pas à un arrêt poli.
+      kill -KILL "$pid" 2>/dev/null
+      return
+    fi
+  done
+}
+
+# Lance « namfoop <args> » au premier plan et rend son code de sortie.
+run_namfoop() {
+  local args=()
+  mapfile -t args < <(cpu_args)
+  reset_screen
+  # exec dans un sous-shell : le surveillant connaît le pid exact de namfoop, qui garde le terminal.
+  (
+    pid=$BASHPID
+    watch_card "$pid" </dev/null >/dev/null 2>&1 &
+    # shellcheck disable=SC2086 # NAMFOOP_ARGS est une liste d'options, à découper
+    exec "$NAMFOOP" "${args[@]}" $NAMFOOP_ARGS "$@"
+  )
+}
+
+# ---------------------------------------------------------------- écrans
+
+wait_card() {
+  card_present && return 0
+  log "aucune carte son : attente"
+  reset_screen
+  while ! card_present; do
+    # Redessiné à chaque tour : l'écran peut s'allumer après ce message.
+    printf '\e[H'
+    title "en attente de la carte son"
+    printf '  %sBranche ta carte son sur un port USB du Pi.%s\n\n' "$BOLD" "$OFF"
+    printf '  La suite vient toute seule.   %sEntrée : le menu%s\e[J' "$DIM" "$OFF"
+    read_key 1
+    [[ $KEY == enter || $KEY == esc ]] && return 1
+  done
+  sleep 1 # le temps que la carte finisse de s'annoncer
+}
+
+# namfoop s'est arrêté seul : son message reste à l'écran, puis on relance.
+retry_screen() {
+  local code=$1 wait=$2
+  log "namfoop arrêté (code $code) : reprise dans $wait s"
+  stty sane 2>/dev/null || true
+  printf '\n  %snamfoop repart dans %s s.%s   %sEntrée : le menu%s\n' "$AMBER" "$wait" "$OFF" "$DIM" "$OFF"
+  read_key "$wait"
+  [[ $KEY == enter || $KEY == esc ]] && return 1
+  return 0
+}
+
+pause_after_error() {
+  stty sane 2>/dev/null || true
+  printf '\n  %sEntrée : continuer%s\n' "$DIM" "$OFF"
+  drain
+  read_key 60
+}
+
+do_setup() {
+  wait_card || return 1
+  run_namfoop setup || { pause_after_error; return 1; }
+  card_configured
+}
+
+do_calibrate() {
+  local name="" lib args=()
+  card_configured || { NOTICE="Règle d'abord ta carte son."; return 1; }
+  wait_card || return 1
+  lib=$(library_dir)
+  reset_screen
+  title "calibrer ma basse"
+  printf '  namfoop mesure le niveau de ta basse pour que les sons réagissent comme prévu.\n'
+  printf '  Branche-la, volume à fond, et joue FORT pendant 15 secondes.\n\n'
+  if compgen -G "$lib/instruments/*" >/dev/null; then
+    printf '  Entrée : ton instrument habituel. Ou tape le nom d'\''un autre.\n\n'
+  else
+    printf '  Entrée : commencer. Ou tape d'\''abord le nom de ta basse.\n\n'
+    name="Ma basse"
+  fi
+  drain
+  local typed=""
+  IFS= read -r -e -p "  › " typed || return 1
+  typed=$(printf '%s' "$typed" | tr -d '[:cntrl:]')
+  name=${typed:-$name}
+  [[ -n $name ]] && args=(--instrument "$name")
+  run_namfoop calibrate "${args[@]}"
+  pause_after_error
+}
+
+power_off() {
+  reset_screen
+  title "à bientôt"
+  log "extinction demandée au menu"
+  sudo -n systemctl poweroff || { NOTICE="L'extinction a échoué. Tu peux couper le courant."; return 1; }
+  sleep 60
+}
+
+MENU=("Jouer" "Carte son" "Calibrer ma basse" "Pédalier MIDI" "Éteindre")
+MENU_HELP=("reprendre où j'en étais" "choisir la carte, l'entrée et les sorties" "régler le niveau de l'instrument"
+  "voir et régler ce que mon pédalier envoie" "arrêter le Pi")
+
+# Affiche le menu et met le choix dans CHOICE. Sans réponse, c'est « Jouer » : quitter par mégarde
+# sur scène ne laisse jamais la basse muette.
+CHOICE=0
+menu() {
+  local at=0 left=$MENU_SECONDS i mark pad
+  drain
+  reset_screen
+  printf '\e[?25l'
+  while :; do
+    printf '\e[H'
+    title "menu"
+    for i in "${!MENU[@]}"; do
+      mark=""
+      ((i == at)) && mark=$REV
+      # Compléter à la main : printf compte des octets pour les lettres accentuées selon la locale.
+      printf -v pad '%*s' "$((20 - ${#MENU[i]}))" ""
+      printf '  %s  %d  %s%s%s  %s%s%s\e[K\n\n' "$mark" "$((i + 1))" "${MENU[i]}" "$pad" "$OFF" "$DIM" "${MENU_HELP[i]}" "$OFF"
+    done
+    printf '  %s↑ ↓ choisir   Entrée valider%s\e[K\n\n' "$DIM" "$OFF"
+    printf '  Le jeu reprend seul dans %s s.\e[K\n\n' "$left"
+    printf '  %s%s%s\e[K\e[J' "$AMBER" "$NOTICE" "$OFF"
+    read_key 1
+    case $KEY in
+      "") ((--left > 0)) || { CHOICE=0; break; } ;;
+      up) at=$(((at + ${#MENU[@]} - 1) % ${#MENU[@]})) ;;
+      down) at=$(((at + 1) % ${#MENU[@]})) ;;
+      enter) CHOICE=$at; break ;;
+      esc) CHOICE=0; break ;;
+      [1-9]) ((KEY <= ${#MENU[@]})) && { CHOICE=$((KEY - 1)); break; } ;;
+    esac
+    # Une touche : quelqu'un est là, on lui laisse deux minutes.
+    [[ -z $KEY ]] || left=120
+  done
+  NOTICE=""
+  printf '\e[?25h'
+}
+
+# ---------------------------------------------------------------- jouer
+
+# Joue jusqu'à ce qu'on demande le menu.
+play() {
+  local code started wait=1
+  while :; do
+    if ! card_configured; then
+      if ! do_setup; then
+        NOTICE="La carte son n'est pas encore réglée : choisis « Carte son »."
+        return
+      fi
+      do_calibrate || true
+    fi
+    wait_card || return
+    seed_library
+    started=$SECONDS
+    log "namfoop browse"
+    run_namfoop browse
+    code=$?
+    ((code == 0)) && return
+    if ((code == 137)); then # relancé par le surveillant de la carte
+      reset_screen
+      continue
+    fi
+    # Il tenait depuis un moment : reprise immédiate. Il retombe aussitôt : on espace jusqu'à 5 s.
+    if ((SECONDS - started > 30)); then wait=1; fi
+    retry_screen "$code" "$wait" || return
+    ((wait < 5)) && wait=$((wait + 1))
+  done
+}
+
+main() {
+  # Ctrl+C arrête la commande en cours (calibration, MIDI), jamais la session.
+  trap ':' INT QUIT
+  trap '' TSTP
+  ensure_size
+  while :; do
+    play
+    while :; do
+      menu
+      case $CHOICE in
+        0) break ;;
+        1) do_setup ;;
+        2) do_calibrate ;;
+        3) run_namfoop midi || pause_after_error ;;
+        4) power_off ;;
+      esac
+    done
+  done
+}
+
+[[ ${BASH_SOURCE[0]} == "$0" ]] && main

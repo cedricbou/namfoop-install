@@ -6,5 +6,5 @@ namfoop publie une version, on la reporte ici après avoir rejoué le guide, et 
 
 | Guide | Version de namfoop | Système vérifié | Vérifié le |
 | :--- | :--- | :--- | :--- |
-| Raspberry Pi 5 (DietPi) | v0.8.0 | — | pas encore |
-| EndeavourOS | v0.8.0 | — | pas encore |
+| Raspberry Pi 5 (DietPi) | v0.9.0 | — | pas encore |
+| EndeavourOS | v0.9.0 | — | pas encore |
