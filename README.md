@@ -15,11 +15,11 @@ toi.
 | Compiler et installer namfoop | [essayé](guides/commun/compiler.md) | [essayé](guides/commun/compiler.md) | plus tard | quand namfoop le permettra |
 | Bibliothèque de sons au bon endroit | [essayé](guides/commun/bibliotheque.md) | [écrit](guides/commun/bibliotheque.md), `status` essayé | plus tard | — |
 | Vérifier que la machine est prête | [essayé](guides/commun/verifier.md) | [essayé](guides/commun/verifier.md) | plus tard | — |
-| Réglages temps réel du système | [écrit](guides/pi5-dietpi/regler.md), essai à faire | à écrire, réversibles | plus tard | — |
+| Réglages temps réel du système | [écrit](guides/pi5-dietpi/regler.md), essayé sur le Pi | à écrire, réversibles | plus tard | — |
 | Noyau PREEMPT_RT | **obligatoire** : [écrit](guides/pi5-dietpi/noyau-rt.md), en place sur le Pi d'essai | en option | plus tard | — |
-| Plein écran sans bureau (cage + foot) | [écrit](guides/pi5-dietpi/allumage.md), essai à faire | à la demande (mode scène) | plus tard | — |
+| Plein écran sans bureau (cage + foot) | [écrit](guides/pi5-dietpi/allumage.md), essayé sur le Pi | à la demande (mode scène) | plus tard | — |
 | Système protégé en écriture | à écrire | — | — | — |
-| Jouer dès l'allumage, menu, reprise après incident | [écrit](guides/pi5-dietpi/allumage.md), essai à faire | — | — | — |
+| Jouer dès l'allumage, menu, reprise après incident | [écrit](guides/pi5-dietpi/allumage.md), essayé sur le Pi | — | — | — |
 | Carte son HAT | plus tard | — | — | — |
 
 Les guides : [`guides/`](guides/). Chaque guide indique la version de namfoop qu'il suit :

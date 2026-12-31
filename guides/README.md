@@ -4,7 +4,8 @@
   comprendre les réglages temps réel, [vérifier que la machine est prête](commun/verifier.md), jouer en plein écran sans bureau (cage + foot).
 - `pi5-dietpi/` : le Raspberry Pi 5 de scène, sous DietPi, de la carte SD au premier
   son — [régler le Pi d'une commande](pi5-dietpi/regler.md), [le noyau temps réel](pi5-dietpi/noyau-rt.md),
-  [allumer le Pi et jouer](pi5-dietpi/allumage.md).
+  [allumer le Pi et jouer](pi5-dietpi/allumage.md),
+  [installer sur un NVMe](pi5-dietpi/nvme.md).
 - `endeavouros/` : le PC sous EndeavourOS (et Arch), mode scène et PREEMPT_RT en
   option.
 
