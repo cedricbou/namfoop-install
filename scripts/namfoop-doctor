@@ -111,11 +111,36 @@ check_clock() {
 
 # ---------------------------------------------------------------- droits
 
+PROC=${NAMFOOP_PROC:-/proc}  # pour les essais
+
+# Le namfoop lancé par le service de scène, s'il tourne.
+scene_pid() {
+  local d
+  for d in "$PROC"/[0-9]*; do
+    [[ $(cat "$d/comm" 2>/dev/null) == namfoop ]] || continue
+    grep '/namfoop-scene\.service' "$d/cgroup" >/dev/null 2>&1 || continue
+    [[ -r $d/limits ]] && echo "${d##*/}" && return 0
+  done
+  return 1
+}
+
+# scene_limit PID NOM : la limite souple reçue par ce processus.
+scene_limit() { sed -n "s/^$2  *\([^ ]*\) .*/\1/p" "$PROC/$1/limits"; }
+
 check_rights() {
-  section "Droits temps réel (pour l'utilisateur $(id -un))"
-  local rt mem
-  rt=$(ulimit -r)
-  mem=$(ulimit -l)
+  local rt mem pid
+  # La pédale tourne : ce sont ses droits à elle qui comptent, pas ceux de cette session (une
+  # connexion SSH par Dropbear ne les reçoit pas, sans que namfoop en souffre).
+  if pid=$(scene_pid); then
+    section "Droits temps réel (reçus par namfoop, lancé à l'allumage)"
+    rt=$(scene_limit "$pid" "Max realtime priority")
+    mem=$(scene_limit "$pid" "Max locked memory")
+    [[ $mem == unlimited ]] || mem=$((mem / 1024))
+  else
+    section "Droits temps réel (pour l'utilisateur $(id -un))"
+    rt=$(ulimit -r)
+    mem=$(ulimit -l)
+  fi
   if [[ $rt == unlimited ]] || ((rt >= 80)); then
     good "priorité temps réel autorisée jusqu'à $rt (namfoop demande 80)"
   else

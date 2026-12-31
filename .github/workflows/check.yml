@@ -23,6 +23,8 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q dtach
           tests/pedale.sh
+      - name: le diagnostic des droits
+        run: tests/doctor.sh
 
   aucun-son:
     runs-on: ubuntu-latest
