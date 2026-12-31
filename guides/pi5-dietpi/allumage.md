@@ -3,8 +3,11 @@
 Une fois ce réglage posé, le Pi se comporte comme une pédale : on l'allume, namfoop joue et s'affiche
 en plein écran. Pas de connexion, pas de commande à taper.
 
-**État** : essayé avec namfoop v0.9.0, sa carte simulée et les paquets de Debian trixie, dans un
-conteneur, le 26 décembre 2026. **L'essai sur un vrai Pi reste à faire** (issues #6, #12 et #23).
+**État** : essayé sur un Pi 5 de 8 Go (DietPi sur clé USB 3, noyau `6.18.65+rpt-rpi-v8-rt`, namfoop
+v0.9.0, PreSonus AudioBox iTwo à 48 kHz, blocs de 48 échantillons) le 31 décembre 2026. Le premier
+allumage, le menu, la carte débranchée puis rebranchée et l'allumage sans clavier marchent. namfoop se
+lance 4,7 s après le noyau ; la première note vient une dizaine de secondes après le courant (estimé à
+l'oreille). Restent à essayer : l'allumage sans écran et les coupures de courant (#11).
 
 ## L'installer
 
@@ -57,7 +60,8 @@ enregistrement peut abîmer le fichier. Le système n'est pas encore protégé e
   peut donc pas couper le son.
 - **`namfoop-display.service`** ouvre cage (plein écran, sans bureau) et foot, un terminal aux vraies
   couleurs, qui rejoint la session. La taille des lettres suit la largeur de l'écran pour garder au
-  moins 128 colonnes.
+  moins 128 colonnes. Le pointeur de souris est transparent : un écran tactile s'annonce souvent aussi
+  comme une souris, et une flèche resterait au milieu de l'écran.
 - **seatd** donne l'écran et le clavier à cage : DietPi désactive logind, qui le ferait ailleurs.
 - **Le surveillant de carte** : quand sa carte disparaît, namfoop v0.9.0 ne s'arrête pas, il reste
   ouvert et muet. La session le voit et le relance. Carte absente, elle attend 10 secondes avant de

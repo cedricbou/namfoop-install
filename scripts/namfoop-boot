@@ -48,7 +48,7 @@ as_root() {
   if ((EUID == 0)); then run "$@"; else run sudo "$@"; fi
 }
 
-pkg_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
+pkg_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep 'install ok installed' >/dev/null; }
 
 missing_packages() {
   local p

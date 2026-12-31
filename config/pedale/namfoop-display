@@ -65,6 +65,23 @@ XKBLAYOUT="" XKBVARIANT="" XKBOPTIONS=""
 [[ ! -r /etc/default/keyboard ]] || . /etc/default/keyboard
 export XKB_DEFAULT_LAYOUT=${XKBLAYOUT:-us} XKB_DEFAULT_VARIANT=$XKBVARIANT XKB_DEFAULT_OPTIONS=$XKBOPTIONS
 
+# Un pointeur transparent : beaucoup d'écrans tactiles s'annoncent aussi comme une souris, et cage
+# laisserait une flèche au milieu de l'écran. Un fichier Xcursor d'un seul pixel, fabriqué ici.
+blank_cursor() {
+  local dir="$XDG_RUNTIME_DIR/icons/namfoop/cursors" name
+  mkdir -p "$dir" || return 0
+  {
+    printf 'Xcur\020\000\000\000\000\000\001\000\001\000\000\000'                  # en-tête : une image
+    printf '\002\000\375\377\030\000\000\000\034\000\000\000'                      # table : taille 24, à l'octet 28
+    printf '\044\000\000\000\002\000\375\377\030\000\000\000\001\000\000\000'      # image : son en-tête
+    printf '\001\000\000\000\001\000\000\000'                                      # 1 × 1 pixel
+    head -c 16 /dev/zero                                                            # point actif, durée, pixel
+  } >"$dir/default" || return 0
+  for name in left_ptr text xterm; do ln -sf default "$dir/$name"; done
+  export XCURSOR_PATH="$XDG_RUNTIME_DIR/icons" XCURSOR_THEME=namfoop XCURSOR_SIZE=24
+}
+[[ -z ${XDG_RUNTIME_DIR:-} ]] || blank_cursor
+
 export WLR_RENDERER=${WLR_RENDERER:-pixman}  # dessin par le processeur : un terminal n'a pas besoin du GPU
 export WLR_LIBINPUT_NO_DEVICES=1             # démarrer aussi sans clavier
 # -s : Ctrl+Alt+F2 garde une console de secours.

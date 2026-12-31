@@ -4,9 +4,10 @@ On part d'un DietPi standard, fraîchement installé sur le Pi 5, branché au r�
 commande installe namfoop et règle tout le Pi pour lui. Chaque réglage se défait, et chaque fichier
 modifié est copié avant.
 
-Mesure de référence : Pi 5 de 8 Go, DietPi, noyau `6.18.60+rpt-rpi-v8-rt`, réglages de base et
-profil scène posés, cœur 3 mesuré pendant que les trois autres sont chargés à fond
-(`scripts/namfoop-doctor --measure --load`), 25 novembre 2026 : **retard maximal 4 µs** en 60 s.
+Mesure de référence : Pi 5 de 8 Go dans un boîtier Argon NEO 5, DietPi sur une clé USB 3, noyau
+`6.18.65+rpt-rpi-v8-rt`, réglages de base, cœur 3 mesuré pendant que les trois autres sont chargés à
+fond (`scripts/namfoop-doctor --measure --load`), 31 décembre 2026 : **retard maximal 9 µs** en 60 s,
+70 °C à la fin, sans ralentir.
 
 ## Le matériel
 

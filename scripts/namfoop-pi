@@ -103,7 +103,7 @@ state_set() {
 }
 state_del() { [[ -e $STATE/$1 ]] && as_root rm -f "$STATE/$1"; return 0; }
 
-pkg_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
+pkg_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep 'install ok installed' >/dev/null; }
 
 apt_install() {
   pkg_installed "$1" && return 0
@@ -121,7 +121,7 @@ block_lines() {
   awk -v b="$BLOCK_BEGIN" -v e="$BLOCK_END" '$0 == b {inb=1; next} $0 == e {inb=0; next} inb && $0 != "[all]"' "$CONFIG_TXT"
 }
 
-block_has() { block_lines | grep -qxF "$1"; }
+block_has() { block_lines | grep -xF "$1" >/dev/null; }
 
 block_write() {
   local lines=("$@") body
@@ -172,7 +172,7 @@ config_last() { { sed -n "s/^$1=//p" "$CONFIG_TXT" 2>/dev/null || true; } | tail
 cmdline_tokens() { [[ -r $CMDLINE_TXT ]] && tr ' ' '\n' <"$CMDLINE_TXT" | sed '/^$/d'; }
 
 # Vrai si le paramètre (clé avant « = ») est présent, avec n'importe quelle valeur.
-cmdline_has_key() { cmdline_tokens | grep -q "^${1%%=*}\(=\|$\)"; }
+cmdline_has_key() { cmdline_tokens | grep "^${1%%=*}\(=\|$\)" >/dev/null; }
 
 # Ajoute les paramètres absents et note ceux qu'on a ajoutés (pour ne retirer qu'eux).
 cmdline_add() {
@@ -180,7 +180,7 @@ cmdline_add() {
   shift
   for t in "$@"; do
     if cmdline_has_key "$t"; then
-      cmdline_tokens | grep -qxF "$t" || warn "${t%%=*} déjà réglé autrement dans cmdline.txt : laissé tel quel"
+      cmdline_tokens | grep -xF "$t" >/dev/null || warn "${t%%=*} déjà réglé autrement dans cmdline.txt : laissé tel quel"
     else
       added+=("$t")
     fi
@@ -399,8 +399,9 @@ radio_desc="Wi-Fi et Bluetooth coupés"
 radio_lines=(dtoverlay=disable-wifi dtoverlay=disable-bt)
 radio_status() {
   local posed=1 active=0
-  config_has dtoverlay=disable-wifi && posed=0
-  [[ ! -e $SYS/class/net/wlan0 ]] && active=1
+  # Les deux : DietPi coupe parfois le Wi-Fi seul, et laisse le Bluetooth.
+  config_has dtoverlay=disable-wifi && config_has dtoverlay=disable-bt && posed=0
+  [[ ! -e $SYS/class/net/wlan0 && ! -e $SYS/class/bluetooth/hci0 ]] && active=1
   report "$radio_desc" "$posed" "$active" ""
   return "$posed"
 }

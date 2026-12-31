@@ -101,7 +101,7 @@ seed_library() {
   local lib seed
   lib=$(library_dir)
   seed="$lib/ir/$SEED_PACK"
-  if find "$lib/nam" "$lib/ir" -path "$seed" -prune -o -type f \( -iname '*.nam' -o -iname '*.wav' \) -print -quit 2>/dev/null | grep -q .; then
+  if find "$lib/nam" "$lib/ir" -path "$seed" -prune -o -type f \( -iname '*.nam' -o -iname '*.wav' \) -print -quit 2>/dev/null | grep . >/dev/null; then
     if [[ -d $seed ]] && ! grep -rqsF "$SEED_PACK" "$lib/presets" "$lib/sets" "$lib/cabs"; then
       rm -f "$seed/Neutre.wav" && rmdir "$seed" 2>/dev/null
       log "de vrais sons sont là : IR neutre retirée"
@@ -127,7 +127,7 @@ cpu_args() { [[ -d $CPU_SYS/cpu$NAMFOOP_CPU ]] && printf -- '--cpu\n%s\n' "$NAMF
 
 # Un flux ouvert par ce processus a-t-il perdu sa carte ? Débranchée, son fichier dans /dev/snd est
 # supprimé ; il l'est encore pour ce processus si la carte est revenue sous le même nom.
-lost_card() { find "/proc/$1/fd" -maxdepth 1 -lname "$SND/pcm* (deleted)" 2>/dev/null | grep -q .; }
+lost_card() { find "/proc/$1/fd" -maxdepth 1 -lname "$SND/pcm* (deleted)" 2>/dev/null | grep . >/dev/null; }
 
 # namfoop ne s'arrête pas quand sa carte disparaît : il reste ouvert, muet, et ne peut plus la
 # reprendre. On le relance dès qu'une carte est là, ou au bout de CARD_GRACE secondes, le temps de

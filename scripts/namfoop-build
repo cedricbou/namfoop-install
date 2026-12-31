@@ -78,7 +78,7 @@ deps_missing() {
       endeavouros | arch)
         # base-devel est un groupe sur les anciennes installations, un paquet sur les récentes.
         pacman -Qq "$p" &>/dev/null || pacman -Qqg "$p" &>/dev/null || echo "$p" ;;
-      *) dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || echo "$p" ;;
+      *) dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep 'install ok installed' >/dev/null || echo "$p" ;;
     esac
   done
 }

@@ -61,7 +61,7 @@ wanted_groups() {
 }
 
 in_group() {
-  id -nG "$USER_NAME" | tr ' ' '\n' | grep -qx "$1"
+  id -nG "$USER_NAME" | tr ' ' '\n' | grep -x "$1" >/dev/null
 }
 
 as_root() {
