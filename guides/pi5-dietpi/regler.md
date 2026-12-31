@@ -4,10 +4,21 @@ On part d'un DietPi standard, fraîchement installé sur le Pi 5, branché au r�
 commande installe namfoop et règle tout le Pi pour lui. Chaque réglage se défait, et chaque fichier
 modifié est copié avant.
 
-Mesure de référence : Pi 5 de 8 Go dans un boîtier Argon NEO 5, DietPi sur une clé USB 3, noyau
-`6.18.65+rpt-rpi-v8-rt`, réglages de base, cœur 3 mesuré pendant que les trois autres sont chargés à
-fond (`scripts/namfoop-doctor --measure --load`), 31 décembre 2026 : **retard maximal 9 µs** en 60 s,
-70 °C à la fin, sans ralentir.
+Mesure de référence : Pi 5 de 8 Go dans un boîtier Argon NEO 5, DietPi sur [NVMe](nvme.md), noyau
+`6.18.65+rpt-rpi-v8-rt`, réglages de base, **carte son branchée et namfoop ouvert** (48 kHz, blocs de
+48 échantillons), cœur 3 mesuré pendant que les trois autres sont chargés à fond
+(`scripts/namfoop-doctor --measure --load`), 31 décembre 2026 : **retard maximal 29 µs** sur quatre
+mesures de 60 s (19 à 29 µs), 1 µs en moyenne. namfoop a 1 000 µs par bloc. Mesurer carte branchée :
+sans elle, namfoop attend et laisse le cœur 3 libre, ce qui explique sans doute un chiffre plus flatteur.
+
+Températures du processeur, même machine, même jour :
+
+| Situation | Processeur | Ventilateur |
+| :--- | :--- | :--- |
+| namfoop ouvert, sans jouer (10 min) | 55 à 58 °C | 3 200 tr/min |
+| trois cœurs chargés à fond (mesures de 60 s) | 71 à 74 °C | 7 200 à 9 600 tr/min |
+
+Le Pi n'a pas ralenti pendant ces relevés. Reste à relever la température en jouant avec de vrais sons.
 
 ## Le matériel
 

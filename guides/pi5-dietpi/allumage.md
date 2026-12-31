@@ -7,7 +7,8 @@ en plein écran. Pas de connexion, pas de commande à taper.
 v0.9.0, PreSonus AudioBox iTwo à 48 kHz, blocs de 48 échantillons) le 31 décembre 2026. Le premier
 allumage, le menu, la carte débranchée puis rebranchée et l'allumage sans clavier marchent. namfoop se
 lance 4,7 s après le noyau ; la première note vient une dizaine de secondes après le courant (estimé à
-l'oreille). Restent à essayer : l'allumage sans écran et les coupures de courant (#11).
+l'oreille). Ces temps sont ceux de la clé ; le Pi démarre aussi seul sur [NVMe](nvme.md), où ils restent à
+mesurer. Restent à essayer : l'allumage sans écran et les coupures de courant (#11).
 
 ## L'installer
 
