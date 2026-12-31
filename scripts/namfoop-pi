@@ -550,6 +550,7 @@ cmd_install() {
   info "après le redémarrage, namfoop s'ouvre seul. Pour mesurer par SSH : scripts/namfoop-doctor --measure --load"
 }
 
+[[ $CMD == status ]] || refuse_if_protected
 case $CMD in
   status) cmd_status ;;
   on) cmd_on ;;

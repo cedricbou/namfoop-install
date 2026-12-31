@@ -5,6 +5,8 @@
 [Unit]
 Description=namfoop : la session de jeu
 After=local-fs.target sound.target
+# Attendre les sons et les réglages s'ils ont leur partition ; jouer quand même si elle manque.
+WantsMountsFor=@HOME@/.config/namfoop @HOME@/.local/share/namfoop /mnt/dietpi_userdata/namfoop
 # Un concert ne s'arrête pas parce que le service a trop redémarré.
 StartLimitIntervalSec=0
 

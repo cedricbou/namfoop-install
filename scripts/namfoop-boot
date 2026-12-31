@@ -167,6 +167,7 @@ cmd_off() {
   fi
 }
 
+[[ $CMD == status ]] || refuse_if_protected
 case $CMD in
   status) cmd_status ;;
   on) cmd_on ;;

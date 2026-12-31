@@ -18,7 +18,7 @@ toi.
 | Réglages temps réel du système | [écrit](guides/pi5-dietpi/regler.md), essayé sur le Pi | à écrire, réversibles | plus tard | — |
 | Noyau PREEMPT_RT | **obligatoire** : [écrit](guides/pi5-dietpi/noyau-rt.md), en place sur le Pi d'essai | en option | plus tard | — |
 | Plein écran sans bureau (cage + foot) | [écrit](guides/pi5-dietpi/allumage.md), essayé sur le Pi | à la demande (mode scène) | plus tard | — |
-| Système protégé en écriture | à écrire | — | — | — |
+| Système protégé en écriture | [écrit](guides/pi5-dietpi/proteger.md), essai à faire | — | — | — |
 | Jouer dès l'allumage, menu, reprise après incident | [écrit](guides/pi5-dietpi/allumage.md), essayé sur le Pi | — | — | — |
 | Carte son HAT | plus tard | — | — | — |
 

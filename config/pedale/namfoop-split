@@ -1,0 +1,117 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 les contributeurs de namfoop-install
+#
+# Partage le disque en deux, une seule fois : le système d'abord, une partition vide pour les sons et
+# les réglages ensuite (namfoop-protect la prépare au démarrage suivant). Lancé par le noyau (init=) à la demande de scripts/namfoop-protect :
+# on ne peut réduire le système que quand rien ne s'en sert. Se copie en mémoire, travaille, redémarre.
+#
+# L'ordre compte : réduire le système de fichiers, puis sa partition, puis créer l'autre. Une coupure
+# entre deux étapes laisse un Pi qui démarre.
+# shellcheck disable=SC2015,SC2094,SC2013  # « a && b || échec » est voulu : tout échec mène au même endroit
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+LOG=/namfoop-split.log
+
+say() {
+  echo "namfoop : $*" >/dev/console
+  [ "$STAGE" = memoire ] && echo "$*" >>"$LOG"
+  return 0
+}
+normal() {
+  say "$1 ; rien n'a été changé, démarrage normal"
+  shift
+  cd /
+  umount -l /mnt /sys /proc 2>/dev/null
+  exec /sbin/init "$@"
+}
+
+# ---------------------------------------------------------------- 1. depuis le système
+if [ "$1" != --memoire ]; then
+  STAGE=systeme
+  mount -t proc proc /proc || normal "/proc" "$@"
+  mount -t sysfs sysfs /sys || normal "/sys" "$@"
+
+  size=$(tr ' ' '\n' </proc/cmdline | sed -n 's/^namfoop\.system=\([0-9][0-9]*\)$/\1/p') # en Mio
+  dev=$(awk '$5 == "/" && $4 == "/" {d = $3} END {print d}' /proc/self/mountinfo)
+  node=$(basename "$(readlink "/sys/dev/block/$dev")")
+  disk=$(basename "$(dirname "$(readlink "/sys/dev/block/$dev")")")
+  part=$(cat "/sys/class/block/$node/partition")
+  prefix=${node%"$part"}
+  [ -n "$size" ] && [ "$part" = 2 ] && [ -b "/dev/${prefix}1" ] || normal "disque non reconnu ($node)" "$@"
+
+  mount -t tmpfs -o size=256M,mode=0755 namfoop-memoire /mnt || normal "mémoire" "$@"
+
+  # D'abord retirer la demande de cmdline.txt : quoi qu'il arrive ensuite, on ne recommencera pas seul.
+  mkdir /mnt/boot
+  mount -t vfat "/dev/${prefix}1" /mnt/boot || normal "partition de démarrage" "$@"
+  sed 's| *init=[^ ]*/namfoop-split||; s| *namfoop\.system=[0-9]*||' /mnt/boot/cmdline.txt >/mnt/boot/cmdline.new &&
+    grep -q root= /mnt/boot/cmdline.new && sync && mv /mnt/boot/cmdline.new /mnt/boot/cmdline.txt ||
+    normal "cmdline.txt" "$@"
+  sync
+  umount /mnt/boot || normal "cmdline.txt" "$@"
+
+  mkdir -p /mnt/bin /mnt/lib /mnt/dev /mnt/proc /mnt/sys /mnt/old /mnt/etc /mnt/tmp /mnt/run
+  ln -s lib /mnt/lib64
+  for t in sh mount umount e2fsck resize2fs sfdisk sync sleep cat awk grep mkdir cp chroot dumpe2fs date sed sort tail; do
+    p=$(command -v "$t") && cp -L "$p" "/mnt/bin/$t" || normal "outil $t" "$@"
+    ldd "$p" | grep -o '/[^ ]*' >>/mnt/tmp/libs
+  done
+  # Chaque bibliothèque à sa place d'origine, pour que l'éditeur de liens la trouve.
+  for l in $(cat /mnt/tmp/libs); do
+    mkdir -p "/mnt$(dirname "$l")" && cp -L "$l" "/mnt$l" || normal "bibliothèque $l" "$@"
+  done
+  cp "$0" /mnt/split
+  chroot /mnt /bin/e2fsck -V 2>/dev/null && chroot /mnt /bin/sfdisk -v >/dev/null || normal "outils incomplets" "$@"
+
+  cd /mnt && pivot_root . old || normal "bascule" "$@"
+  exec chroot . /bin/sh /split --memoire "$disk" "$prefix" "$size" <old/dev/console >old/dev/console 2>&1
+fi
+
+# ---------------------------------------------------------------- 2. depuis la mémoire
+STAGE=memoire
+PATH=/bin
+DISK=/dev/$2 PREFIX=/dev/$3 SIZE=$4
+SYSTEM=${PREFIX}2 DATA=${PREFIX}3
+cd /
+mount --move /old/dev /dev
+mount --move /old/proc /proc
+mount --move /old/sys /sys
+
+finish() {
+  say "$1"
+  mount -t vfat "${PREFIX}1" /run && cp "$LOG" /run/namfoop-split.log
+  sync
+  umount /run
+  say "redémarrage"
+  sleep 2
+  echo 1 >/proc/sys/kernel/sysrq
+  echo b >/proc/sysrq-trigger
+  while :; do sleep 60; done
+}
+
+say "partage du disque $DISK : NE PAS COUPER LE COURANT (environ une minute)"
+umount /old || finish "ÉCHEC : système encore utilisé, rien n'a été changé"
+[ -b "$DATA" ] && finish "ÉCHEC : il y a déjà une troisième partition, rien n'a été changé"
+
+# Si tôt au démarrage, le Pi peut se croire en 1970 : resize2fs jugerait la vérification plus vieille
+# que le dernier usage du disque, et refuserait.
+last=$(dumpe2fs -h "$SYSTEM" 2>/dev/null | sed -n 's/^Last \(mount\|write\) time: *//p' |
+  while read -r t; do date -d "$t" +%s 2>/dev/null; done | sort -n | tail -1)
+if [ -n "$last" ] && [ "$(date +%s)" -le "$last" ]; then date -s "@$((last + 60))" >/dev/null; fi
+
+say "1/3 vérification du système"
+e2fsck -fy "$SYSTEM" >>"$LOG" 2>&1
+[ $? -lt 4 ] || finish "ÉCHEC : le système de fichiers a des erreurs, rien n'a été réduit"
+say "2/3 réduction du système à $SIZE Mio"
+resize2fs "$SYSTEM" "${SIZE}M" >>"$LOG" 2>&1 || finish "ÉCHEC : réduction refusée"
+
+say "3/3 nouvelle partition"
+start=$(cat "/sys/class/block/${SYSTEM#/dev/}/start")
+echo ",$((SIZE * 2048))" | sfdisk -N 2 "$DISK" >>"$LOG" 2>&1 || finish "ÉCHEC : partition du système"
+echo "$((start + SIZE * 2048)),+,L" | sfdisk -a --wipe-partitions always "$DISK" >>"$LOG" 2>&1 || finish "ÉCHEC : partition des données"
+i=0
+while [ ! -b "$DATA" ] && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+e2fsck -fn "$SYSTEM" >>"$LOG" 2>&1 || say "attention : le système de fichiers est à revoir"
+
+finish "RÉUSSI"

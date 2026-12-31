@@ -120,6 +120,30 @@ seed_library() {
   log "bibliothèque vide : IR neutre posée"
 }
 
+# Une coupure de courant pendant que namfoop enregistre peut laisser un fichier vide (namfoop #573,
+# provisoire ici). Avant chaque lancement : un réglage vide retrouve sa dernière bonne copie, les
+# autres sont copiés s'ils ont changé. Seulement les fichiers .toml : jamais les sons.
+COPIES="${XDG_DATA_HOME:-$HOME/.local/share}/namfoop/copies"
+guard_dir() {
+  local from=$1 to=$2 f copy
+  [[ -d $from ]] || return 0
+  while IFS= read -r -d '' f; do
+    copy="$to/${f#"$from"/}"
+    # Vide, ou rempli de zéros : les deux traces d'une écriture interrompue.
+    if [[ -z $(tr -d '\0[:space:]' <"$f" | head -c 1) ]]; then
+      [[ -s $copy ]] || continue
+      cp "$copy" "$f.tmp" && sync "$f.tmp" && mv "$f.tmp" "$f" && log "réglage abîmé, copie remise : $f"
+    elif ! cmp -s "$f" "$copy"; then
+      mkdir -p "${copy%/*}" && cp "$f" "$copy.tmp" && sync "$copy.tmp" && mv "$copy.tmp" "$copy"
+    fi
+  done < <(find "$from" -path "$COPIES" -prune -o -type f -name '*.toml' -print0 2>/dev/null)
+  return 0
+}
+guard_settings() {
+  guard_dir "$CONFIG_DIR" "$COPIES/reglages"
+  guard_dir "$(library_dir)" "$COPIES/bibliotheque"  # après la config, qui dit où elle est
+}
+
 # --cpu seulement si ce cœur existe : sur une autre machine, namfoop refuserait de l'épingler.
 cpu_args() { [[ -d $CPU_SYS/cpu$NAMFOOP_CPU ]] && printf -- '--cpu\n%s\n' "$NAMFOOP_CPU"; }
 
@@ -281,6 +305,7 @@ menu() {
 play() {
   local code started wait=1
   while :; do
+    guard_settings
     if ! card_configured; then
       if ! do_setup; then
         NOTICE="La carte son n'est pas encore réglée : choisis « Carte son »."

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 les contributeurs de namfoop-install
+#
+# Une seule fois, au démarrage qui suit le partage du disque : copie les sons et les réglages sur leur
+# partition, avant que namfoop s'ouvre, et arme la protection pour l'allumage suivant.
+[Unit]
+Description=namfoop : fin de la protection du système
+After=local-fs.target
+Before=namfoop-scene.service
+
+[Service]
+Type=oneshot
+Environment=NAMFOOP_PLAYER=@USER@ LANG=C.UTF-8
+ExecStart=@REPO@/scripts/namfoop-protect finish --yes
+
+[Install]
+WantedBy=multi-user.target

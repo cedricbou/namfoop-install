@@ -192,3 +192,14 @@ rights_reception_hint() {
     echo "se déconnecter puis se reconnecter (SSH compris)"
   fi
 }
+
+# ---------------------------------------------------------------- système protégé en écriture
+
+# Vrai si le système tourne protégé (scripts/namfoop-protect) : ce qu'on y écrit disparaît à l'extinction.
+system_protected() { [[ -e ${NAMFOOP_PI_ROOT:-}/etc/namfoop-protected ]]; }
+
+# Avant de modifier le système : refuse s'il est protégé, au lieu de laisser croire que c'est fait.
+refuse_if_protected() {
+  system_protected || return 0
+  die "le système est protégé en écriture : ce changement disparaîtrait à l'extinction. D'abord « scripts/namfoop-protect off », puis redémarrer"
+}

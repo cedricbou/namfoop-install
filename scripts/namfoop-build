@@ -250,6 +250,7 @@ offer_rights() {
   fi
 }
 
+[[ $CMD == status ]] || refuse_if_protected
 case $CMD in
   status) cmd_status ;;
   deps) install_deps; install_rustup ;;

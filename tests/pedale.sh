@@ -90,6 +90,17 @@ sleep 1; keys q; until_count browse 6 8 "retour au jeu"
 [[ ! -e $LIB/ir/namfoop-depart ]] || fail "de vrais sons sont là : IR neutre retirée"
 echo "✓ de vrais sons sont là : IR neutre retirée"
 
+# Une coupure pendant un enregistrement laisse un fichier vide ; un nouveau réglage, lui, est copié.
+mkdir -p "$LIB/presets"; echo 'gain = 1' >"$LIB/presets/a.toml"; echo 'set = "x"' >"$HOME/.config/namfoop/config.toml"
+sleep 1; keys x; until_count browse 7 8 "relance : les réglages sont copiés"
+sleep 0.5; : >"$LIB/presets/a.toml"; head -c 9 /dev/zero >"$HOME/.config/namfoop/config.toml"
+keys x; until_count browse 8 8 "relance avec deux fichiers abîmés"
+[[ $(cat "$LIB/presets/a.toml") == 'gain = 1' && $(cat "$HOME/.config/namfoop/config.toml") == 'set = "x"' ]] ||
+  fail "réglages abîmés : la copie est remise"
+echo "✓ réglages abîmés : la copie est remise"
+[[ -z $(find "$HOME/.local/share/namfoop/copies" -type f ! -name '*.toml') ]] || fail "aucun son copié"
+echo "✓ aucun son copié"
+
 sleep 1; keys q; sleep 0.7; keys '\e[B'; sleep 0.3; keys '\r'
 until_count setup 2 5 "menu : la flèche et Entrée ouvrent la carte son"
 sleep 1; keys 4; until_count midi 1 5 "menu : le chiffre 4 ouvre le MIDI"

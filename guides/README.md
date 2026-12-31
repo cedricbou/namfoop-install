@@ -5,7 +5,8 @@
 - `pi5-dietpi/` : le Raspberry Pi 5 de scène, sous DietPi, de la carte SD au premier
   son — [régler le Pi d'une commande](pi5-dietpi/regler.md), [le noyau temps réel](pi5-dietpi/noyau-rt.md),
   [allumer le Pi et jouer](pi5-dietpi/allumage.md),
-  [installer sur un NVMe](pi5-dietpi/nvme.md).
+  [installer sur un NVMe](pi5-dietpi/nvme.md),
+  [le protéger des coupures de courant](pi5-dietpi/proteger.md).
 - `endeavouros/` : le PC sous EndeavourOS (et Arch), mode scène et PREEMPT_RT en
   option.
 

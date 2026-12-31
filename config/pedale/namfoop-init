@@ -1,0 +1,47 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 les contributeurs de namfoop-install
+#
+# Premier programme lancé par le noyau quand le système est protégé (init= dans cmdline.txt, posé par
+# scripts/namfoop-protect). Le disque du système reste en lecture seule ; tout ce qui s'y écrirait va
+# en mémoire et disparaît à l'extinction. Puis il passe la main à systemd.
+#
+# Au moindre échec, le Pi démarre comme d'habitude, sans protection : mieux vaut jouer.
+# Pour l'enlever depuis un autre ordinateur : effacer « init=… » de cmdline.txt, sur la petite partition.
+# shellcheck disable=SC2015,SC2094,SC2013  # « a && b || échec » est voulu : tout échec mène au même endroit
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+say() { echo "<4>namfoop-init: $*" >/dev/kmsg; }
+unprotected() {
+  say "$1 : démarrage SANS protection"
+  shift
+  cd /
+  umount -l /mnt 2>/dev/null
+  umount -l /proc 2>/dev/null
+  exec /sbin/init "$@"
+}
+
+mount -t proc proc /proc || unprotected "/proc" "$@"
+# Le noyau monte la racine en lecture seule, sauf « rw » dans cmdline.txt : protéger n'aurait pas de sens.
+awk '$2 == "/" {o = $4} END {exit o !~ /^ro(,|$)/}' /proc/mounts || unprotected "système monté inscriptible" "$@"
+modprobe overlay || unprotected "module overlay" "$@"
+mount -t tmpfs -o size=25%,mode=0755 namfoop-memoire /mnt || unprotected "mémoire" "$@"
+mkdir /mnt/upper /mnt/work /mnt/root || unprotected "dossiers" "$@"
+mount -t overlay -o lowerdir=/,upperdir=/mnt/upper,workdir=/mnt/work namfoop-protege /mnt/root ||
+  unprotected "superposition" "$@"
+
+# La table des montages, en mémoire seulement : la racine est déjà montée, la partition de démarrage
+# passe en lecture seule, et un fichier d'échange ne peut pas vivre ici.
+awk '/^[[:space:]]*(#|$)/ {print; next}
+  $2 == "/" || $3 == "swap" {next}
+  $2 == "/boot/firmware" {gsub(/(^|,)rw(,|$)/, ",", $4); $4 = "ro," $4; gsub(/,+/, ",", $4); sub(/,$/, "", $4); $6 = 0}
+  {print}' /etc/fstab >/mnt/root/etc/fstab || unprotected "fstab" "$@"
+: >/mnt/root/etc/namfoop-protected
+
+OLD=mnt/namfoop-systeme
+cd /mnt/root && mkdir -p "$OLD" && pivot_root . "$OLD" || unprotected "bascule" "$@"
+mount --move "$OLD/dev" dev
+mount --move "$OLD/proc" proc
+say "système protégé en écriture"
+exec chroot . /sbin/init "$@" <dev/console >dev/console 2>&1

@@ -1,0 +1,310 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 les contributeurs de namfoop-install
+#
+# Protège le Pi des coupures de courant : le système en lecture seule, les sons et les réglages sur
+# leur propre partition, toujours inscriptible. Se défait.
+#
+#   namfoop-protect status                     ce qui est protégé, maintenant et au prochain allumage
+#   namfoop-protect on [--yes] [--dry-run]     protéger (la première fois, partage le disque en deux)
+#   namfoop-protect off [--yes] [--dry-run]    déverrouiller, pour une mise à jour ; « on » reverrouille
+#   namfoop-protect revert [--yes] [--dry-run] ramener sons et réglages sur le système, ne plus rien protéger
+#
+# À lancer avec le compte qui joue (dietpi), sans sudo. Rien ne redémarre sans toi, sauf le partage du
+# disque, qui finit par un redémarrage annoncé.
+set -euo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib/commun.sh
+. "$HERE/lib/commun.sh"
+
+usage() {
+  sed -n '8,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+CMD=status
+SYSTEM_MIB=${NAMFOOP_SYSTEM_MIB:-}  # taille du système après partage ; vide : choisie ci-dessous
+parse_common_args "$@"
+set -- "${ARGS[@]+"${ARGS[@]}"}"
+while (($#)); do
+  case $1 in
+    status | on | off | revert | finish) CMD=$1 ;; # finish : appelé par l'unit, pas à la main
+    -y | --yes) YES=1 ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage >&2; die "argument inconnu : $1" ;;
+  esac
+  shift
+done
+
+TARGET=${NAMFOOP_TARGET:-$(detect_target)}
+PLAYER=${NAMFOOP_PLAYER:-$(id -un)}
+PLAYER_HOME=$(getent passwd "$PLAYER" | cut -d: -f6)
+SRC="$HERE/../config/pedale"
+LIB_DIR=/usr/local/lib/namfoop-install
+UNIT=namfoop-protect-finish.service
+BOOT=/boot/firmware
+CMDLINE_TXT=$BOOT/cmdline.txt
+LABEL=namfoop-data
+DATA_DIR=/mnt/namfoop-data
+FSTAB=/etc/fstab
+FSTAB_BEGIN='# >>> namfoop-install (scripts/namfoop-protect)'
+FSTAB_END='# <<< namfoop-install (scripts/namfoop-protect)'
+
+[[ $TARGET == pi5-dietpi ]] || die "ce script protège un Raspberry Pi 5 sous DietPi (machine reconnue : $TARGET)"
+[[ -n $PLAYER_HOME && $PLAYER != root ]] || die "lancer avec le compte qui joue (dietpi), sans sudo : le script demande sudo quand il le faut"
+
+# Ce qui doit survivre : nom sur la partition, puis emplacement habituel.
+kept_dirs() {
+  printf '%s\n' \
+    "reglages $PLAYER_HOME/.config/namfoop" \
+    "donnees $PLAYER_HOME/.local/share/namfoop" \
+    "bibliotheque /mnt/dietpi_userdata/namfoop"
+}
+
+as_root() {
+  if ((EUID == 0)); then run "$@"; else run sudo "$@"; fi
+}
+root_read() { if ((EUID == 0)); then "$@"; else sudo "$@"; fi; }
+
+# ---------------------------------------------------------------- état
+
+root_part() { findmnt -no SOURCE /; }
+root_disk() { echo "/dev/$(lsblk -no PKNAME "$(root_part)" | head -1)"; }
+data_part() { root_read blkid -t LABEL="$LABEL" -o device 2>/dev/null | head -1 || true; }
+# La troisième partition laissée vide par namfoop-split, s'il reste à la préparer.
+blank_part() {
+  local p found rc=0
+  system_protected && return 0
+  p=$(root_part)
+  p=${p%2}3
+  [[ -b $p ]] || return 0
+  found=$(root_read blkid -p -s TYPE -s PTTYPE -o value "$p" 2>/dev/null) || rc=$?
+  # 0 ou 2 sans rien trouver : vide. Tout autre code (contenu ambigu, lecture ratée) : on n'y touche pas.
+  if [[ -z $found ]] && ((rc == 0 || rc == 2)); then echo "$p"; fi
+}
+armed() { tr ' ' '\n' <"$CMDLINE_TXT" | grep -xF "init=$LIB_DIR/namfoop-init" >/dev/null; }
+split_asked() { tr ' ' '\n' <"$CMDLINE_TXT" | grep -xF "init=$LIB_DIR/namfoop-split" >/dev/null; }
+in_fstab() { grep -xF "$FSTAB_BEGIN" "$FSTAB" >/dev/null; }
+
+# ---------------------------------------------------------------- outils
+
+# Remplace un fichier d'un coup : une coupure laisse l'ancien ou le nouveau, jamais un morceau.
+replace_file() {
+  local f=$1 content
+  content=$(cat)
+  if ((DRY_RUN)); then info "[dry-run] écrire $f"; return; fi
+  printf '%s\n' "$content" | as_root tee "$f.new" >/dev/null
+  as_root sync
+  as_root mv "$f.new" "$f"
+  as_root sync
+}
+
+# set_init [PARAMÈTRES…] : retire nos paramètres de cmdline.txt, puis ajoute ceux donnés.
+set_init() {
+  local line ro=0
+  line=$(tr -d '\n' <"$CMDLINE_TXT" | sed "s| *init=$LIB_DIR/[^ ]*||; s| *namfoop\.system=[0-9]*||; s| *\$||")
+  [[ $line == *root=* ]] || die "$CMDLINE_TXT ne ressemble pas à une ligne de démarrage : rien changé"
+  if findmnt -no OPTIONS "$BOOT" | tr ',' '\n' | grep -x ro >/dev/null; then
+    ro=1
+    as_root mount -o remount,rw "$BOOT"
+  fi
+  [[ -e $CMDLINE_TXT.avant-protection ]] || as_root cp "$CMDLINE_TXT" "$CMDLINE_TXT.avant-protection"
+  printf '%s' "$line${*:+ $*}" | replace_file "$CMDLINE_TXT"
+  if ((ro)); then as_root mount -o remount,ro "$BOOT"; fi
+}
+
+install_files() {
+  local f
+  as_root mkdir -p "$LIB_DIR"
+  for f in namfoop-init namfoop-split; do
+    replace_file "$LIB_DIR/$f" <"$SRC/$f"
+    as_root chmod 755 "$LIB_DIR/$f"
+  done
+}
+
+fstab_without() { sed "\|^$FSTAB_BEGIN|,\|^$FSTAB_END|d" "$FSTAB"; }
+
+# ---------------------------------------------------------------- partage du disque
+
+ask_split() {
+  local part disk disk_mib used_mib start_mib
+  part=$(root_part)
+  disk=$(root_disk)
+  [[ $(findmnt -no FSTYPE /) == ext4 ]] || die "le système n'est pas en ext4 : partage impossible"
+  [[ $(lsblk -nro TYPE "$disk" | grep -c part) == 2 && $part == *2 ]] ||
+    die "$disk n'a pas le découpage habituel de DietPi (deux partitions, le système en second) : rien changé"
+  disk_mib=$(($(lsblk -bdno SIZE "$disk") / 1048576))
+  start_mib=$(($(cat "/sys/class/block/${part#/dev/}/start") / 2048))
+  used_mib=$(($(df -B1M --output=used / | tail -1)))
+  # 16 Gio pour le système, ou la moitié d'un petit disque.
+  if [[ -z $SYSTEM_MIB ]]; then
+    SYSTEM_MIB=16384
+    ((disk_mib >= 2 * SYSTEM_MIB)) || SYSTEM_MIB=$((disk_mib / 2))
+  fi
+  ((SYSTEM_MIB > used_mib * 5 / 4 + 512)) ||
+    die "le système occupe déjà $used_mib Mio, trop pour une partition de $SYSTEM_MIB Mio : faire de la place d'abord"
+  ((start_mib + SYSTEM_MIB + 512 < disk_mib)) || die "$disk est trop petit pour être partagé"
+
+  info "disque $disk, $((disk_mib / 1024)) Gio : le système gardera $((SYSTEM_MIB / 1024)) Gio, tes sons et réglages auront $(((disk_mib - start_mib - SYSTEM_MIB) / 1024)) Gio"
+  info "rien n'est effacé, mais une coupure de courant pendant le partage peut abîmer le système :"
+  info "garder une copie de ce qui compte, et ne pas débrancher pendant la minute que dure l'opération"
+  info "au prochain démarrage, le Pi partage le disque et redémarre seul une fois"
+  confirm "Continuer ?" || die "rien changé"
+  install_files
+  sed "s|@USER@|$PLAYER|g; s|@REPO@|$(cd "$HERE/.." && pwd)|g" "$SRC/$UNIT" | replace_file "/etc/systemd/system/$UNIT"
+  as_root systemctl daemon-reload
+  as_root systemctl enable "$UNIT"
+  set_init "init=$LIB_DIR/namfoop-split" "namfoop.system=$SYSTEM_MIB"
+  ((DRY_RUN)) && return
+  ok "prêt à partager le disque"
+  warn "lancer « sudo reboot », attendre que namfoop s'ouvre, puis éteindre par le menu : l'allumage suivant sera protégé"
+}
+
+# ---------------------------------------------------------------- données
+
+# Copie les dossiers à garder sur leur partition, et les met à leur place habituelle. L'original reste
+# dessous, dans le système : si la partition disparaît un jour, namfoop s'ouvre quand même.
+move_data() {
+  local part=$1 name dir uuid lines
+  uuid=$(root_read blkid -s UUID -o value "$part")
+  as_root mkdir -p "$DATA_DIR"
+  mountpoint -q "$DATA_DIR" || as_root mount -o noatime "$part" "$DATA_DIR"
+  # nofail : une partition abîmée ne doit pas empêcher de jouer (30 s d'attente au plus). commit=1 : au
+  # pire une seconde perdue.
+  lines="UUID=$uuid $DATA_DIR ext4 noatime,commit=1,errors=remount-ro,nofail,x-systemd.device-timeout=30s 0 2"
+  while read -r name dir; do
+    as_root install -d -o "$PLAYER" -g "$(id -gn "$PLAYER")" "$dir"
+    if [[ ! -e $DATA_DIR/$name ]]; then
+      as_root rm -rf "$DATA_DIR/$name.partiel"
+      as_root cp -a "$dir" "$DATA_DIR/$name.partiel"
+      as_root sync
+      as_root mv "$DATA_DIR/$name.partiel" "$DATA_DIR/$name"
+    fi
+    lines+=$'\n'"$DATA_DIR/$name $dir none bind,nofail,x-systemd.requires-mounts-for=$DATA_DIR 0 0"
+  done < <(kept_dirs)
+  [[ -e $FSTAB.avant-namfoop-protect ]] || as_root cp -p "$FSTAB" "$FSTAB.avant-namfoop-protect"
+  { fstab_without; printf '%s\n' "$FSTAB_BEGIN" "$lines" "$FSTAB_END"; } | replace_file "$FSTAB"
+  as_root systemctl daemon-reload
+  while read -r name dir; do
+    mountpoint -q "$dir" || as_root mount --bind "$DATA_DIR/$name" "$dir"
+  done < <(kept_dirs)
+  ok "sons et réglages sur leur partition ($part)"
+}
+
+# ---------------------------------------------------------------- commandes
+
+cmd_status() {
+  local part name dir
+  echo "namfoop-protect — $TARGET, compte $PLAYER"
+  if system_protected; then ok "maintenant : système protégé en écriture"; else info "· maintenant : système inscriptible"; fi
+  if armed; then
+    ok "prochain allumage : protégé"
+    if ! system_protected && tr ' ' '\n' </proc/cmdline | grep -xF "init=$LIB_DIR/namfoop-init" >/dev/null; then
+      warn "la protection a échoué à ce démarrage : sudo dmesg | grep namfoop-init"
+    fi
+  elif split_asked; then
+    info "· prochain démarrage : partage du disque"
+  else
+    info "· prochain allumage : inscriptible"
+  fi
+  part=$(data_part)
+  if [[ -z $part ]]; then
+    info "· pas encore de partition pour les sons et les réglages"
+    if [[ -n $(blank_part) ]]; then info "à finir : scripts/namfoop-protect on"; fi
+    if [[ -r $BOOT/namfoop-split.log ]]; then info "dernier partage : $(tail -1 "$BOOT/namfoop-split.log")"; fi
+  elif in_fstab; then
+    while read -r name dir; do
+      if mountpoint -q "$dir"; then ok "à l'abri : $dir"; else warn "$dir n'est PAS sur sa partition : ce qui y est écrit peut se perdre"; fi
+    done < <(kept_dirs)
+    info "place : $(df -h --output=avail "$DATA_DIR" | tail -1 | xargs) libres sur $part"
+  else
+    info "· partition $part prête, sons et réglages pas encore dessus"
+  fi
+}
+
+cmd_on() {
+  local part
+  if armed; then
+    ok "déjà protégé au prochain allumage — rien à faire"
+    return
+  fi
+  if split_asked; then
+    ok "le partage du disque est déjà demandé : sudo reboot"
+    return
+  fi
+  part=$(data_part)
+  if [[ -z $part ]]; then
+    part=$(blank_part)
+    if [[ -z $part ]]; then ask_split; return; fi
+    confirm "Préparer la partition vide $part pour tes sons et tes réglages ?" || die "rien changé"
+    # nodiscard : quelques secondes au lieu de minutes sur une carte SD ; fstrim s'en charge ensuite.
+    as_root mkfs.ext4 -q -F -m 1 -E nodiscard -L "$LABEL" "$part"
+    ((DRY_RUN)) && return
+  fi
+  system_protected || [[ /dev/$(lsblk -no PKNAME "$part" | head -1) == "$(root_disk)" ]] ||
+    die "la partition $LABEL ($part) est sur un autre disque que le système : débrancher ce disque d'abord"
+  confirm "Protéger le système à partir du prochain allumage ?" || die "rien changé"
+  install_files
+  if ! in_fstab; then move_data "$part"; fi
+  set_init "init=$LIB_DIR/namfoop-init"
+  ((DRY_RUN)) && return
+  ok "système protégé à partir du prochain allumage"
+}
+
+# Après le partage du disque. Ne tourne qu'une fois, même en cas d'échec.
+cmd_finish() {
+  as_root systemctl disable "$UNIT"
+  [[ -n $(data_part)$(blank_part) ]] || die "le partage du disque n'a pas abouti : $(tail -1 "$BOOT/namfoop-split.log" 2>/dev/null || echo "voir l'écran au démarrage")"
+  cmd_on
+}
+
+cmd_off() {
+  if ! armed && ! split_asked; then
+    ok "le prochain allumage n'est pas protégé — rien à faire"
+    return
+  fi
+  confirm "Déverrouiller le système au prochain démarrage ?" || die "rien changé"
+  set_init
+  if system_protected; then
+    ((DRY_RUN)) || ok "déverrouillé au prochain démarrage : sudo reboot, mettre à jour, puis scripts/namfoop-protect on"
+  else
+    as_root systemctl disable "$UNIT" 2>/dev/null || true
+    ((DRY_RUN)) || ok "le système restera inscriptible"
+  fi
+  info "tes sons et tes réglages restent sur leur partition s'ils y sont"
+}
+
+cmd_revert() {
+  local name dir stamp scene=0
+  refuse_if_protected
+  if armed || split_asked; then set_init; fi
+  if ! in_fstab; then
+    ok "sons et réglages déjà sur le système — rien à faire"
+    return
+  fi
+  mountpoint -q "$DATA_DIR" || die "la partition $LABEL n'est pas montée : rien ramené"
+  confirm "Ramener les sons et les réglages sur le système ? namfoop s'arrête le temps de la copie." || die "rien changé"
+  stamp=$(date +%Y%m%d-%H%M%S)
+  if systemctl cat namfoop-scene.service >/dev/null 2>&1; then scene=1; as_root systemctl stop namfoop-scene.service; fi
+  while read -r name dir; do
+    if mountpoint -q "$dir"; then as_root umount "$dir"; fi
+    as_root cp -a "$DATA_DIR/$name" "$dir.retour"
+    as_root mv "$dir" "$dir.avant-retour.$stamp"
+    as_root mv "$dir.retour" "$dir"
+    # Mis de côté : un prochain « on » repartira de ce qui est sur le système, pas de ces vieux fichiers.
+    as_root mv "$DATA_DIR/$name" "$DATA_DIR/$name.avant-retour.$stamp"
+  done < <(kept_dirs)
+  fstab_without | replace_file "$FSTAB"
+  as_root systemctl daemon-reload
+  if ((scene)); then as_root systemctl start namfoop-scene.service; fi
+  ((DRY_RUN)) && return
+  ok "sons et réglages revenus sur le système ; les copies d'avant se nomment *.avant-retour.$stamp"
+  info "la partition $LABEL garde l'ancien contenu, de côté ; le disque reste partagé"
+}
+
+case $CMD in
+  status) cmd_status ;;
+  on) cmd_on ;;
+  finish) cmd_finish ;;
+  off) cmd_off ;;
+  revert) cmd_revert ;;
+esac

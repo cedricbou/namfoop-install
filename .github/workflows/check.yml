@@ -25,6 +25,8 @@ jobs:
           tests/pedale.sh
       - name: le diagnostic des droits
         run: tests/doctor.sh
+      - name: la protection en écriture
+        run: tests/protect.sh
 
   aucun-son:
     runs-on: ubuntu-latest

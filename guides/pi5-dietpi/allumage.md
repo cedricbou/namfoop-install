@@ -52,7 +52,7 @@ pas la basse muette.
 
 **Deux limites connues de namfoop v0.9.0** : un craquement peut laisser le son muet jusqu'à ce qu'on
 quitte et relance (corrigé dans la version suivante) ; et une coupure de courant au moment précis d'un
-enregistrement peut abîmer le fichier. Le système n'est pas encore protégé en écriture (#11).
+enregistrement peut abîmer le fichier. Pour le reste du système : [le protéger](proteger.md).
 
 ## Comment c'est fait, et pourquoi
 

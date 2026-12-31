@@ -159,6 +159,7 @@ cmd_off() {
   ((DRY_RUN)) || ok "droits temps réel retirés ; les groupes audio et video restent (accès à la carte son et à vcgencmd)"
 }
 
+[[ $CMD == status ]] || refuse_if_protected
 case $CMD in
   status) cmd_status ;;
   on) cmd_on ;;
